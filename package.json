@@ -46,8 +46,11 @@
     "node": ">=14.0.0"
   },
   "dependencies": {
+    "@gongrzhe/server-gmail-autoauth-mcp": "^1.1.11",
     "@modelcontextprotocol/sdk": "^0.4.0",
     "@types/mime-types": "^2.1.4",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
     "google-auth-library": "^9.4.1",
     "googleapis": "^129.0.0",
     "mcp-evals": "^1.0.18",

@@ -6,6 +6,12 @@ import {
     CallToolRequestSchema,
     ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import express from "express";
+import cors from "cors";
+import { randomUUID } from "node:crypto";
+
 import { google } from 'googleapis';
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -19,6 +25,7 @@ import os from 'os';
 import {createEmailMessage, createEmailWithNodemailer} from "./utl.js";
 import { createLabel, updateLabel, deleteLabel, listLabels, findLabelByName, getOrCreateLabel, GmailLabel } from "./label-manager.js";
 import { createFilter, listFilters, getFilter, deleteFilter, filterTemplates, GmailFilterCriteria, GmailFilterAction } from "./filter-manager.js";
+import { serviceconsumermanagement } from "googleapis/build/src/apis/serviceconsumermanagement/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -316,6 +323,14 @@ const DownloadAttachmentSchema = z.object({
     filename: z.string().optional().describe("Filename to save the attachment as (if not provided, uses original filename)"),
     savePath: z.string().optional().describe("Directory path to save the attachment (defaults to current directory)"),
 });
+
+function createServer(gmail: any) {
+    const server = new Server({
+      name: "gmail",
+      version: "1.0.0",
+      capabilities: { tools: {} },
+    });
+
 
 
 // Main function
@@ -1199,11 +1214,70 @@ async function main() {
         }
     });
 
-    const transport = new StdioServerTransport();
-    server.connect(transport);
+    //const transport = new StdioServerTransport();
+    //server.connect(transport);
+
+    const MODE = process.env.MCP_MODE || "stdio";
+
+if (MODE === "remote") {
+  const PORT  = Number(process.env.PORT || 8787);
+  const TOKEN = process.env.MCP_TOKEN || ""; // required
+  const ALLOW = (process.env.ALLOWED_ORIGINS || "https://localhost:6274")
+    .split(",").map(s => s.trim());
+
+  if (!TOKEN) {
+    console.error("Refusing to start remote mode: set MCP_TOKEN");
+    process.exit(1);
+  }
+
+  const app = express();
+  app.use(express.json());
+  app.use(cors({
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true); // Inspector/CLI may omit Origin
+      cb(ALLOW.includes(origin) ? null : new Error("Blocked by CORS"), ALLOW.includes(origin));
+    },
+    exposedHeaders: ["Mcp-Session-Id"],
+  }));
+
+  app.use((req, res, next) => {
+    const h = req.header("authorization") || "";
+    if (h !== `Bearer ${TOKEN}`) return res.status(401).send("Unauthorized");
+    const origin = req.header("origin");
+    if (origin && !ALLOW.includes(origin)) return res.status(403).send("Bad origin");
+    next();
+  });
+
+  // One endpoint implementing Streamable HTTP transport
+  app.all("/mcp", async (req, res) => {
+    const server = createServer(gmail); // fresh server per session
+    const transport = new StreamableHTTPServerTransport({
+      request: req,
+      response: res,
+      sessionIdGenerator: () => randomUUID(),
+      enableDnsRebindingProtection: true,
+    });
+    await server.connect(transport);
+  });
+
+  app.listen(PORT, () => {
+    console.log(`MCP remote listening on http://0.0.0.0:${PORT}/mcp`);
+  });
+} else {
+  // original stdio mode for Claude Desktop
+  const server = createServer(gmail);
+  const transport = new StdioServerTransport();
+  server.connect(transport);
 }
+
+}
+
 
 main().catch((error) => {
     console.error('Server error:', error);
     process.exit(1);
 });
+
+return server;
+
+}
